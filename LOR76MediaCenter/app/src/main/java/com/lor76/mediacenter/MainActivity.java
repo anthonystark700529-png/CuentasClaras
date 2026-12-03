@@ -3,18 +3,12 @@ package com.lor76.mediacenter;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ClipboardManager;
-import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.LinearGradient;
-import android.widget.CheckBox;
 import android.widget.HorizontalScrollView;
-import android.widget.ProgressBar;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.SeekBar;
 import androidx.media3.common.C;
 import androidx.media3.ui.TrackSelectionDialogBuilder;
@@ -158,14 +152,11 @@ public class MainActivity extends Activity {
     final Handler ui = new Handler(Looper.getMainLooper());
     final LruCache<String, Bitmap> logos = new LruCache<>(80);
     Uri pendiente;
-    String textoCompartido;
-    final ExecutorService bajadas = Executors.newSingleThreadExecutor();
     LinearLayout barra, bienvenida;
     SeekBar barraTiempo;
     TextView tAct, tTot;
     Boton bPlay;
-    Button bRepetir, bDescargar;
-    String enlaceActual;
+    Button bRepetir;
     boolean arrastrando = false;
     final Runnable tic = new Runnable() {
         public void run() { pintarTiempo(); ui.postDelayed(this, 500); }
@@ -208,7 +199,6 @@ public class MainActivity extends Activity {
                 });
                 refrescarEstado();
                 if (pendiente != null) { anadir(Collections.singletonList(pendiente), true); pendiente = null; }
-                if (textoCompartido != null) { String t = textoCompartido; textoCompartido = null; abrirDescargador(t); }
                 ui.removeCallbacks(tic);
                 ui.post(tic);
             } catch (Exception e) {
@@ -233,14 +223,6 @@ public class MainActivity extends Activity {
     }
 
     void recibir(Intent i) {
-        if (i != null && Intent.ACTION_SEND.equals(i.getAction())) {
-            String t = i.getStringExtra(Intent.EXTRA_TEXT);
-            String url = extraerEnlace(t);
-            if (url != null) {
-                if (ctl != null) abrirDescargador(url); else textoCompartido = url;
-            }
-            return;
-        }
         if (i != null && Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) {
             if (ctl != null) anadir(Collections.singletonList(i.getData()), true);
             else pendiente = i.getData();
@@ -803,10 +785,6 @@ public class MainActivity extends Activity {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
         p.setPadding(dp(8), 0, dp(8), dp(8));
-        LinearLayout fila = new LinearLayout(this);
-        fila.addView(pill("▶ Reproducir enlace", v -> pedirEnlace()), lp(0, -2, 1));
-        fila.addView(pill("⬇ Descargar vídeo", v -> abrirDescargador(null)), lp(0, -2, 1));
-        p.addView(fila);
         TextView t = new TextView(this);
         t.setText("Se abren en su app o en el navegador");
         t.setTextColor(GRIS);
@@ -998,7 +976,7 @@ public class MainActivity extends Activity {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER);
         int n = dp(44), g = dp(56);
-        r.addView(new Boton("stop", false, v -> { if (ctl != null) { ctl.stop(); ctl.clearMediaItems(); modoRadio = false; enlaceActual = null; refrescarEstado(); } }), cuad(n));
+        r.addView(new Boton("stop", false, v -> { if (ctl != null) { ctl.stop(); ctl.clearMediaItems(); modoRadio = false; refrescarEstado(); } }), cuad(n));
         r.addView(new Boton("prev", false, v -> { if (ctl != null) ctl.seekToPrevious(); }), cuad(n));
         r.addView(new Boton("rew", false, v -> { if (ctl != null) ctl.seekTo(Math.max(0, ctl.getCurrentPosition() - 10000)); }), cuad(n));
         bPlay = new Boton("play", true, v -> playPausa());
@@ -1017,8 +995,6 @@ public class MainActivity extends Activity {
         pills.addView(pill("Velocidad ▾", v -> velocidad()));
         bRepetir = pill("Repetir: no", v -> repetir());
         pills.addView(bRepetir);
-        bDescargar = pill("⬇ Descargar", v -> abrirDescargador(enlaceActual));
-        pills.addView(bDescargar);
         for (int i = 0; i < pills.getChildCount(); i++) {
             LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(-2, -2);
             q.setMargins(dp(3), dp(2), dp(3), dp(2));
@@ -1098,7 +1074,7 @@ public class MainActivity extends Activity {
         f.setGravity(Gravity.CENTER);
         f.addView(pill("Abrir archivos", v -> { mostrar(0); abrirArchivos(); }));
         f.addView(pill("📻 Radio", v -> mostrar(1)));
-        f.addView(pill("▶ Enlace", v -> pedirEnlace()));
+        f.addView(pill("🌐 Streaming", v -> mostrar(2)));
         for (int i = 0; i < f.getChildCount(); i++) {
             LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(-2, -2);
             q.setMargins(dp(4), 0, dp(4), 0);
@@ -1106,147 +1082,6 @@ public class MainActivity extends Activity {
         }
         w.addView(f);
         return w;
-    }
-
-    // ---------------------------------------------------------------- enlaces: reproducir y descargar
-    static String extraerEnlace(String t) {
-        if (t == null) return null;
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("https?://\\S+").matcher(t);
-        return m.find() ? m.group() : null;
-    }
-
-    String portapapeles() {
-        try {
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
-                CharSequence c = cm.getPrimaryClip().getItemAt(0).getText();
-                return extraerEnlace(c == null ? null : c.toString());
-            }
-        } catch (Exception ignored) { }
-        return null;
-    }
-
-    EditText campoEnlace(String inicial) {
-        EditText e = new EditText(this);
-        e.setHint("https://… (YouTube, Vimeo, Twitch…)");
-        e.setSingleLine(true);
-        e.setTextColor(0xFF0F2B0C);
-        e.setHintTextColor(0xFF6D757C);
-        GradientDrawable f = new GradientDrawable();
-        f.setColor(0xFFE9ECEF);
-        f.setCornerRadius(dp(8));
-        e.setBackground(f);
-        e.setPadding(dp(12), dp(10), dp(12), dp(10));
-        if (inicial != null) e.setText(inicial);
-        return e;
-    }
-
-    void pedirEnlace() {
-        EditText e = campoEnlace(portapapeles());
-        LinearLayout c = new LinearLayout(this);
-        c.setPadding(dp(18), dp(8), dp(18), 0);
-        c.addView(e, new LinearLayout.LayoutParams(-1, -2));
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Reproducir enlace")
-                .setView(c)
-                .setPositiveButton("Reproducir", (d, w) -> reproducirEnlace(e.getText().toString().trim()))
-                .setNegativeButton("Cancelar", null).show();
-    }
-
-    void reproducirEnlace(String url) {
-        if (url == null || !url.startsWith("http") || ctl == null) { toast("Escribe un enlace que empiece por http"); return; }
-        estado.setText("Preparando el vídeo… (la primera vez tarda un poco)");
-        bajadas.execute(() -> {
-            String directo = null, tit = null;
-            try { directo = Descargador.direccion(this, url); tit = Descargador.titulo(this, url); }
-            catch (Throwable ignored) { }
-            String d = directo == null ? url : directo, t = tit == null ? url : tit;
-            ui.post(() -> {
-                modoRadio = false;
-                enlaceActual = url;
-                MediaItem it = new MediaItem.Builder().setUri(d)
-                        .setMediaMetadata(new MediaMetadata.Builder().setTitle(t).setArtist("Streaming").build()).build();
-                ctl.setMediaItem(it);
-                ctl.prepare();
-                ctl.play();
-                refrescarEstado();
-            });
-        });
-    }
-
-    boolean descargando = false;
-
-    void abrirDescargador(String inicial) {
-        if (inicial == null) inicial = portapapeles();
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(18), dp(8), dp(18), dp(4));
-        EditText e = campoEnlace(inicial);
-        c.addView(e, new LinearLayout.LayoutParams(-1, -2));
-        RadioGroup rg = new RadioGroup(this);
-        String[] f = {"Vídeo · mejor calidad (MKV)", "Vídeo · hasta 1080p (MP4)", "Vídeo · hasta 720p (MP4)",
-                "Solo audio · MP3", "Solo audio · calidad original"};
-        for (int i = 0; i < f.length; i++) {
-            RadioButton rb = new RadioButton(this);
-            rb.setText(f[i]);
-            rb.setId(100 + i);
-            rb.setTextColor(TXT);
-            rg.addView(rb);
-        }
-        rg.check(100);
-        c.addView(rg);
-        CheckBox subs = new CheckBox(this);
-        subs.setText("Incluir subtítulos en español");
-        subs.setTextColor(TXT);
-        c.addView(subs);
-        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        pb.setMax(100);
-        if (Build.VERSION.SDK_INT >= 21) pb.setProgressTintList(android.content.res.ColorStateList.valueOf(VERDE_F));
-        c.addView(pb, new LinearLayout.LayoutParams(-1, -2));
-        TextView info = new TextView(this);
-        info.setTextColor(GRIS);
-        info.setText("Se guarda en Descargas › LOR76 Descargas");
-        c.addView(info);
-        AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("⬇ Descargador de vídeos")
-                .setView(c)
-                .setPositiveButton("Descargar", null)
-                .setNegativeButton("Cerrar", null)
-                .create();
-        dlg.setOnShowListener(x -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String url = e.getText().toString().trim();
-            if (!url.startsWith("http")) { info.setText("Pega un enlace que empiece por http"); return; }
-            if (descargando) { info.setText("Ya hay una descarga en marcha"); return; }
-            if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 8);
-                info.setText("Acepta el permiso de almacenamiento y vuelve a pulsar Descargar");
-                return;
-            }
-            int fmt = rg.getCheckedRadioButtonId() - 100;
-            descargando = true;
-            info.setText("Preparando el descargador… (la primera vez tarda un poco)");
-            pb.setProgress(0);
-            bajadas.execute(() -> {
-                try {
-                    List<String> hechos = Descargador.descargar(this, url, fmt, subs.isChecked(), (pct, linea) -> ui.post(() -> {
-                        pb.setProgress((int) Math.max(0, Math.min(100, pct)));
-                        info.setText(pct > 0 ? String.format(Locale.ROOT, "Descargando… %.0f %%", pct) : "Procesando…");
-                    }));
-                    ui.post(() -> {
-                        descargando = false;
-                        pb.setProgress(100);
-                        info.setText(hechos.isEmpty() ? "No se guardó ningún archivo" : "Guardado en Descargas › LOR76 Descargas:\n" + hechos.get(0));
-                        toast("Descarga terminada");
-                    });
-                } catch (Throwable err) {
-                    ui.post(() -> {
-                        descargando = false;
-                        info.setText("No se pudo descargar: " + (err.getMessage() == null ? "error" : err.getMessage()));
-                    });
-                }
-            });
-        }));
-        dlg.show();
     }
 
     // ---------------------------------------------------------------- pantalla completa
