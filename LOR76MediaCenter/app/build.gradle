@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.lor76.mediacenter'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.lor76.mediacenter"
+        minSdk 21          // Android 5.0 en adelante
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+        multiDexEnabled true
+    }
+
+    signingConfigs {
+        lor76 {
+            storeFile file('lor76.keystore')
+            storePassword 'lor76mediacenter'
+            keyAlias 'lor76'
+            keyPassword 'lor76mediacenter'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.lor76
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.lor76
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    def media3 = '1.4.1'
+    implementation "androidx.media3:media3-exoplayer:$media3"
+    implementation "androidx.media3:media3-exoplayer-hls:$media3"
+    implementation "androidx.media3:media3-ui:$media3"
+    implementation "androidx.media3:media3-session:$media3"
+    implementation 'androidx.core:core:1.12.0'
+    implementation 'androidx.multidex:multidex:2.0.1'
+}

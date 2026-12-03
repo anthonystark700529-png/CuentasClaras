@@ -1,0 +1,9 @@
+<resources>
+    <style name="Lor76" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#2a2d30</item>
+        <item name="android:colorPrimaryDark">#1c1f22</item>
+        <item name="android:colorAccent">#39ff14</item>
+        <item name="android:windowBackground">#2a2d30</item>
+        <item name="android:textColor">#e8ecef</item>
+    </style>
+</resources>
