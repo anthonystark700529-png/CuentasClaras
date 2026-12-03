@@ -152,7 +152,12 @@ public class MainActivity extends Activity {
     final Handler ui = new Handler(Looper.getMainLooper());
     final LruCache<String, Bitmap> logos = new LruCache<>(80);
     Uri pendiente;
-    LinearLayout barra, bienvenida;
+    LinearLayout barra, bienvenida, barraFS;
+    View toque;
+    SeekBar barraFSTiempo;
+    TextView tActFS, tTotFS;
+    Boton bPlayFS;
+    final Runnable ocultarFS = () -> { if (barraFS != null) barraFS.setVisibility(View.GONE); };
     SeekBar barraTiempo;
     TextView tAct, tTot;
     Boton bPlay;
@@ -323,6 +328,13 @@ public class MainActivity extends Activity {
         pv.setUseController(false);
         pv.setFullscreenButtonClickListener(full -> ponerPantallaCompleta(full));
         panelPlayer.addView(pv, new FrameLayout.LayoutParams(-1, -1));
+        toque = new View(this);
+        toque.setOnClickListener(v -> alternarBarraFS());
+        toque.setVisibility(View.GONE);
+        panelPlayer.addView(toque, new FrameLayout.LayoutParams(-1, -1));
+        barraFS = crearBarraFS();
+        barraFS.setVisibility(View.GONE);
+        panelPlayer.addView(barraFS, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         bienvenida = crearBienvenida();
         panelPlayer.addView(bienvenida, new FrameLayout.LayoutParams(-1, -1));
         raiz.addView(panelPlayer, new LinearLayout.LayoutParams(-1, altoReproductor()));
@@ -607,6 +619,7 @@ public class MainActivity extends Activity {
         bienvenida.setVisibility(vacio ? View.VISIBLE : View.GONE);
         bPlay.icono = ctl.isPlaying() ? "pause" : "play";
         bPlay.invalidate();
+        if (bPlayFS != null) { bPlayFS.icono = bPlay.icono; bPlayFS.invalidate(); }
         adLista.notifyDataSetChanged();
         if (adRadio != null) adRadio.notifyDataSetChanged();
     }
@@ -928,6 +941,15 @@ public class MainActivity extends Activity {
                 case "next": c.drawRect(cx + s * 0.7f, cy - s, cx + s, cy + s, g); pa.moveTo(cx - s, cy - s); pa.lineTo(cx - s, cy + s); pa.lineTo(cx + s * 0.6f, cy); pa.close(); break;
                 case "rew": pa.moveTo(cx, cy - s); pa.lineTo(cx, cy + s); pa.lineTo(cx - s, cy); pa.close(); pa.moveTo(cx + s, cy - s); pa.lineTo(cx + s, cy + s); pa.lineTo(cx, cy); pa.close(); break;
                 case "fwd": pa.moveTo(cx - s, cy - s); pa.lineTo(cx - s, cy + s); pa.lineTo(cx, cy); pa.close(); pa.moveTo(cx, cy - s); pa.lineTo(cx, cy + s); pa.lineTo(cx + s, cy); pa.close(); break;
+                case "salir": {
+                    Paint l = new Paint(Paint.ANTI_ALIAS_FLAG); l.setColor(VERDE); l.setStrokeWidth(dp(2)); l.setStyle(Paint.Style.STROKE);
+                    float a = s, b = s * 0.45f;
+                    c.drawLine(cx - a + b, cy - a, cx - a + b, cy - a + b, l); c.drawLine(cx - a, cy - a + b, cx - a + b, cy - a + b, l);
+                    c.drawLine(cx + a - b, cy - a, cx + a - b, cy - a + b, l); c.drawLine(cx + a, cy - a + b, cx + a - b, cy - a + b, l);
+                    c.drawLine(cx - a + b, cy + a, cx - a + b, cy + a - b, l); c.drawLine(cx - a, cy + a - b, cx - a + b, cy + a - b, l);
+                    c.drawLine(cx + a - b, cy + a, cx + a - b, cy + a - b, l); c.drawLine(cx + a, cy + a - b, cx + a - b, cy + a - b, l);
+                    break;
+                }
                 case "full": {
                     Paint l = new Paint(Paint.ANTI_ALIAS_FLAG); l.setColor(VERDE); l.setStrokeWidth(dp(2)); l.setStyle(Paint.Style.STROKE);
                     float a = s, b = s * 0.45f;
@@ -1019,6 +1041,76 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    /** Botonera simplificada de pantalla completa: tiempo, ±10 s, Play, audio, subtítulos y salir. */
+    LinearLayout crearBarraFS() {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setPadding(dp(16), dp(10), dp(16), dp(10));
+        b.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6101214, 0x99101214, 0x00101214}));
+        b.setClickable(true);
+        LinearLayout t = new LinearLayout(this);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        tActFS = new TextView(this); tActFS.setTextColor(VERDE); tActFS.setTextSize(13);
+        tTotFS = new TextView(this); tTotFS.setTextColor(VERDE); tTotFS.setTextSize(13);
+        barraFSTiempo = new SeekBar(this);
+        barraFSTiempo.setMax(1000);
+        if (Build.VERSION.SDK_INT >= 21) {
+            barraFSTiempo.setProgressTintList(android.content.res.ColorStateList.valueOf(VERDE_F));
+            barraFSTiempo.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFC9CED3));
+        }
+        barraFSTiempo.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (user && ctl != null && ctl.getDuration() > 0) tActFS.setText(fmt(ctl.getDuration() * v / 1000));
+            }
+            public void onStartTrackingTouch(SeekBar s) { arrastrando = true; ui.removeCallbacks(ocultarFS); }
+            public void onStopTrackingTouch(SeekBar s) {
+                arrastrando = false;
+                if (ctl != null && ctl.getDuration() > 0) ctl.seekTo(ctl.getDuration() * s.getProgress() / 1000);
+                mostrarBarraFS();
+            }
+        });
+        t.addView(tActFS);
+        t.addView(barraFSTiempo, new LinearLayout.LayoutParams(0, -2, 1));
+        t.addView(tTotFS);
+        b.addView(t);
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.addView(pillFS("Audio ▾", v -> pistas(C.TRACK_TYPE_AUDIO, "Pista de audio")));
+        r.addView(pillFS("Subtítulos ▾", v -> pistas(C.TRACK_TYPE_TEXT, "Subtítulos")));
+        View hueco = new View(this);
+        r.addView(hueco, new LinearLayout.LayoutParams(0, 1, 1));
+        int n = dp(44), g = dp(54);
+        r.addView(new Boton("rew", false, v -> { if (ctl != null) ctl.seekTo(Math.max(0, ctl.getCurrentPosition() - 10000)); mostrarBarraFS(); }), cuad(n));
+        bPlayFS = new Boton("play", true, v -> { playPausa(); mostrarBarraFS(); });
+        r.addView(bPlayFS, cuad(g));
+        r.addView(new Boton("fwd", false, v -> { if (ctl != null) ctl.seekTo(ctl.getCurrentPosition() + 10000); mostrarBarraFS(); }), cuad(n));
+        View hueco2 = new View(this);
+        r.addView(hueco2, new LinearLayout.LayoutParams(0, 1, 1));
+        r.addView(new Boton("salir", false, v -> ponerPantallaCompleta(false)), cuad(n));
+        b.addView(r);
+        return b;
+    }
+
+    Button pillFS(String t, View.OnClickListener l) {
+        Button b = pill(t, v -> { l.onClick(v); mostrarBarraFS(); });
+        LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(-2, -2);
+        q.setMargins(dp(3), 0, dp(3), 0);
+        b.setLayoutParams(q);
+        return b;
+    }
+
+    void mostrarBarraFS() {
+        barraFS.setVisibility(View.VISIBLE);
+        pintarTiempo();
+        ui.removeCallbacks(ocultarFS);
+        ui.postDelayed(ocultarFS, 4000);
+    }
+
+    void alternarBarraFS() {
+        if (barraFS.getVisibility() == View.VISIBLE) { ui.removeCallbacks(ocultarFS); barraFS.setVisibility(View.GONE); }
+        else mostrarBarraFS();
+    }
+
     LinearLayout.LayoutParams cuad(int s) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(s, s);
         p.setMargins(dp(3), dp(2), dp(3), dp(2));
@@ -1033,6 +1125,11 @@ public class MainActivity extends Activity {
             tAct.setText(fmt(pos));
             tTot.setText(vivo && ctl.getMediaItemCount() > 0 ? "DIRECTO" : fmt(d == C.TIME_UNSET ? 0 : d));
             barraTiempo.setProgress(vivo ? (ctl.getMediaItemCount() > 0 ? 1000 : 0) : (d > 0 ? (int) (pos * 1000 / d) : 0));
+            if (barraFS != null && barraFS.getVisibility() == View.VISIBLE) {
+                tActFS.setText(tAct.getText());
+                tTotFS.setText(tTot.getText());
+                barraFSTiempo.setProgress(barraTiempo.getProgress());
+            }
         }
     }
 
@@ -1112,8 +1209,9 @@ public class MainActivity extends Activity {
         contenido.setVisibility(full ? View.GONE : View.VISIBLE);
         estado.setVisibility(full ? View.GONE : View.VISIBLE);
         barra.setVisibility(full ? View.GONE : View.VISIBLE);
-        pv.setUseController(full);
-        if (full) pv.showController();
+        pv.setUseController(false);
+        toque.setVisibility(full ? View.VISIBLE : View.GONE);
+        if (full) mostrarBarraFS(); else { ui.removeCallbacks(ocultarFS); barraFS.setVisibility(View.GONE); }
         LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) panelPlayer.getLayoutParams();
         p.height = full ? ViewGroup.LayoutParams.MATCH_PARENT : altoReproductor();
         p.weight = full ? 1 : 0;
