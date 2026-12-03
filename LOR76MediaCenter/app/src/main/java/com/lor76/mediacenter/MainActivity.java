@@ -199,6 +199,12 @@ public class MainActivity extends Activity {
                 });
                 refrescarEstado();
                 if (pendiente != null) { anadir(Collections.singletonList(pendiente), true); pendiente = null; }
+                else if (!lista.isEmpty() && !modoRadio
+                        && (tocarPendiente >= 0 || ctl.getMediaItemCount() != lista.size())) {
+                    int t = tocarPendiente;
+                    tocarPendiente = -1;
+                    recargarLista(t);
+                }
                 ui.removeCallbacks(tic);
                 ui.post(tic);
             } catch (Exception e) {
@@ -544,8 +550,16 @@ public class MainActivity extends Activity {
         toast(uris.size() == 1 ? "1 archivo añadido" : uris.size() + " archivos añadidos");
     }
 
+    int tocarPendiente = -1;
+
     void recargarLista(int tocar) {
-        if (ctl == null) { adLista.notifyDataSetChanged(); return; }
+        if (ctl == null) {
+            // al volver del selector de archivos el reproductor tarda un instante en reconectarse:
+            // se guarda qué reproducir y se envía en cuanto conecte
+            if (tocar >= 0) tocarPendiente = tocar;
+            adLista.notifyDataSetChanged();
+            return;
+        }
         if (modoRadio && tocar < 0) { adLista.notifyDataSetChanged(); return; }
         long pos = ctl.getCurrentPosition();
         int actual = ctl.getCurrentMediaItemIndex();
