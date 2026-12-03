@@ -1099,8 +1099,14 @@ public class MainActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- pantalla completa
-    void ponerPantallaCompleta(boolean full) {
+    boolean porGiro = false;
+
+    void ponerPantallaCompleta(boolean full) { ponerPantallaCompleta(full, false); }
+
+    /** girando = true cuando se entra o sale solo por girar el móvil (no se bloquea la orientación). */
+    void ponerPantallaCompleta(boolean full, boolean girando) {
         pantallaCompleta = full;
+        porGiro = full && girando;
         cabecera.setVisibility(full ? View.GONE : View.VISIBLE);
         pestanas.setVisibility(full ? View.GONE : View.VISIBLE);
         contenido.setVisibility(full ? View.GONE : View.VISIBLE);
@@ -1114,7 +1120,7 @@ public class MainActivity extends Activity {
         panelPlayer.setLayoutParams(p);
         View d = getWindow().getDecorView();
         if (full) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            if (!girando) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
             d.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                     | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
@@ -1127,6 +1133,16 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
+        boolean horizontal = c.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        boolean hayVideo = ctl != null && ctl.getMediaItemCount() > 0 && ctl.getVideoSize().width > 0;
+        if (horizontal && hayVideo && !pantallaCompleta) {
+            ponerPantallaCompleta(true, true);          // móvil girado con vídeo: pantalla completa
+            return;
+        }
+        if (!horizontal && pantallaCompleta && porGiro) {
+            ponerPantallaCompleta(false, true);         // vuelta a vertical: vista normal
+            return;
+        }
         if (!pantallaCompleta) {
             LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) panelPlayer.getLayoutParams();
             p.height = altoReproductor();
