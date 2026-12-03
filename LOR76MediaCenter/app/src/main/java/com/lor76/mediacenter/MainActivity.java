@@ -2,6 +2,23 @@ package com.lor76.mediacenter;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.LinearGradient;
+import android.widget.CheckBox;
+import android.widget.HorizontalScrollView;
+import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.SeekBar;
+import androidx.media3.common.C;
+import androidx.media3.ui.TrackSelectionDialogBuilder;
+import java.util.concurrent.ExecutorService;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Intent;
@@ -68,7 +85,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
@@ -142,6 +158,18 @@ public class MainActivity extends Activity {
     final Handler ui = new Handler(Looper.getMainLooper());
     final LruCache<String, Bitmap> logos = new LruCache<>(80);
     Uri pendiente;
+    String textoCompartido;
+    final ExecutorService bajadas = Executors.newSingleThreadExecutor();
+    LinearLayout barra, bienvenida;
+    SeekBar barraTiempo;
+    TextView tAct, tTot;
+    Boton bPlay;
+    Button bRepetir, bDescargar;
+    String enlaceActual;
+    boolean arrastrando = false;
+    final Runnable tic = new Runnable() {
+        public void run() { pintarTiempo(); ui.postDelayed(this, 500); }
+    };
 
     // ======================================================================================
     @Override
@@ -175,9 +203,14 @@ public class MainActivity extends Activity {
                     public void onMediaItemTransition(MediaItem item, int reason) { refrescarEstado(); }
                     @Override
                     public void onIsPlayingChanged(boolean playing) { refrescarEstado(); }
+                    @Override
+                    public void onPlaybackStateChanged(int st) { refrescarEstado(); }
                 });
                 refrescarEstado();
                 if (pendiente != null) { anadir(Collections.singletonList(pendiente), true); pendiente = null; }
+                if (textoCompartido != null) { String t = textoCompartido; textoCompartido = null; abrirDescargador(t); }
+                ui.removeCallbacks(tic);
+                ui.post(tic);
             } catch (Exception e) {
                 toast("No se pudo iniciar el reproductor");
             }
@@ -186,6 +219,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        ui.removeCallbacks(tic);
         pv.setPlayer(null);
         if (futuro != null) MediaController.releaseFuture(futuro);
         ctl = null;
@@ -199,6 +233,14 @@ public class MainActivity extends Activity {
     }
 
     void recibir(Intent i) {
+        if (i != null && Intent.ACTION_SEND.equals(i.getAction())) {
+            String t = i.getStringExtra(Intent.EXTRA_TEXT);
+            String url = extraerEnlace(t);
+            if (url != null) {
+                if (ctl != null) abrirDescargador(url); else textoCompartido = url;
+            }
+            return;
+        }
         if (i != null && Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) {
             if (ctl != null) anadir(Collections.singletonList(i.getData()), true);
             else pendiente = i.getData();
@@ -290,9 +332,14 @@ public class MainActivity extends Activity {
         pv.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
         pv.setDefaultArtwork(ContextCompat.getDrawable(this, R.drawable.logo_grande));
         pv.setControllerShowTimeoutMs(3500);
+        pv.setUseController(false);
         pv.setFullscreenButtonClickListener(full -> ponerPantallaCompleta(full));
         panelPlayer.addView(pv, new FrameLayout.LayoutParams(-1, -1));
+        bienvenida = crearBienvenida();
+        panelPlayer.addView(bienvenida, new FrameLayout.LayoutParams(-1, -1));
         raiz.addView(panelPlayer, new LinearLayout.LayoutParams(-1, altoReproductor()));
+        barra = crearBarra();
+        raiz.addView(barra);
 
         estado = new TextView(this);
         estado.setTextColor(VERDE);
@@ -560,6 +607,10 @@ public class MainActivity extends Activity {
         MediaItem m = ctl.getCurrentMediaItem();
         String t = m != null && m.mediaMetadata.title != null ? m.mediaMetadata.title.toString() : "";
         estado.setText(modoRadio ? (t.isEmpty() ? "" : "● EN DIRECTO · " + t) : t);
+        boolean vacio = ctl.getMediaItemCount() == 0;
+        bienvenida.setVisibility(vacio ? View.VISIBLE : View.GONE);
+        bPlay.icono = ctl.isPlaying() ? "pause" : "play";
+        bPlay.invalidate();
         adLista.notifyDataSetChanged();
         if (adRadio != null) adRadio.notifyDataSetChanged();
     }
@@ -752,6 +803,10 @@ public class MainActivity extends Activity {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
         p.setPadding(dp(8), 0, dp(8), dp(8));
+        LinearLayout fila = new LinearLayout(this);
+        fila.addView(pill("▶ Reproducir enlace", v -> pedirEnlace()), lp(0, -2, 1));
+        fila.addView(pill("⬇ Descargar vídeo", v -> abrirDescargador(null)), lp(0, -2, 1));
+        p.addView(fila);
         TextView t = new TextView(this);
         t.setText("Se abren en su app o en el navegador");
         t.setTextColor(GRIS);
@@ -842,6 +897,358 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------------------------------------------------------------- botonera LOR76 (siempre visible)
+    /** Botón redondo dibujado: gris oscuro con el símbolo verde (Play grande en verde). */
+    class Boton extends View {
+        String icono;
+        final boolean grande;
+        Boton(String ic, boolean g, View.OnClickListener l) {
+            super(MainActivity.this);
+            icono = ic; grande = g;
+            setOnClickListener(l);
+            setClickable(true);
+        }
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), r = Math.min(w, h) / 2f - dp(2), cx = w / 2f, cy = h / 2f;
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            if (grande) {
+                p.setShader(new LinearGradient(0, cy - r, 0, cy + r, new int[]{0xFF8CF285, 0xFF3CB836, 0xFF1A6E16}, null, Shader.TileMode.CLAMP));
+            } else {
+                p.setShader(new LinearGradient(0, cy - r, 0, cy + r, new int[]{0xFF4B5157, 0xFF2C3034, 0xFF1C1F22}, null, Shader.TileMode.CLAMP));
+            }
+            if (isPressed()) p.setShader(new RadialGradient(cx, cy, r, 0xFF6CFF52, 0xFF1C1F22, Shader.TileMode.CLAMP));
+            c.drawCircle(cx, cy, r, p);
+            Paint borde = new Paint(Paint.ANTI_ALIAS_FLAG);
+            borde.setStyle(Paint.Style.STROKE);
+            borde.setStrokeWidth(dp(grande ? 2 : 1));
+            borde.setColor(grande || isPressed() ? VERDE_F : BORDE);
+            c.drawCircle(cx, cy, r, borde);
+            Paint g = new Paint(Paint.ANTI_ALIAS_FLAG);
+            g.setColor(grande ? Color.WHITE : VERDE);
+            float s = r * 0.42f;
+            Path pa = new Path();
+            switch (icono) {
+                case "play": pa.moveTo(cx - s * 0.6f, cy - s); pa.lineTo(cx - s * 0.6f, cy + s); pa.lineTo(cx + s, cy); pa.close(); break;
+                case "pause": c.drawRect(cx - s * 0.75f, cy - s, cx - s * 0.2f, cy + s, g); c.drawRect(cx + s * 0.2f, cy - s, cx + s * 0.75f, cy + s, g); break;
+                case "stop": c.drawRect(cx - s * 0.75f, cy - s * 0.75f, cx + s * 0.75f, cy + s * 0.75f, g); break;
+                case "prev": c.drawRect(cx - s, cy - s, cx - s * 0.7f, cy + s, g); pa.moveTo(cx + s, cy - s); pa.lineTo(cx + s, cy + s); pa.lineTo(cx - s * 0.6f, cy); pa.close(); break;
+                case "next": c.drawRect(cx + s * 0.7f, cy - s, cx + s, cy + s, g); pa.moveTo(cx - s, cy - s); pa.lineTo(cx - s, cy + s); pa.lineTo(cx + s * 0.6f, cy); pa.close(); break;
+                case "rew": pa.moveTo(cx, cy - s); pa.lineTo(cx, cy + s); pa.lineTo(cx - s, cy); pa.close(); pa.moveTo(cx + s, cy - s); pa.lineTo(cx + s, cy + s); pa.lineTo(cx, cy); pa.close(); break;
+                case "fwd": pa.moveTo(cx - s, cy - s); pa.lineTo(cx - s, cy + s); pa.lineTo(cx, cy); pa.close(); pa.moveTo(cx, cy - s); pa.lineTo(cx, cy + s); pa.lineTo(cx + s, cy); pa.close(); break;
+                case "full": {
+                    Paint l = new Paint(Paint.ANTI_ALIAS_FLAG); l.setColor(VERDE); l.setStrokeWidth(dp(2)); l.setStyle(Paint.Style.STROKE);
+                    float a = s, b = s * 0.45f;
+                    c.drawLine(cx - a, cy - a, cx - a + b, cy - a, l); c.drawLine(cx - a, cy - a, cx - a, cy - a + b, l);
+                    c.drawLine(cx + a, cy - a, cx + a - b, cy - a, l); c.drawLine(cx + a, cy - a, cx + a, cy - a + b, l);
+                    c.drawLine(cx - a, cy + a, cx - a + b, cy + a, l); c.drawLine(cx - a, cy + a, cx - a, cy + a - b, l);
+                    c.drawLine(cx + a, cy + a, cx + a - b, cy + a, l); c.drawLine(cx + a, cy + a, cx + a, cy + a - b, l);
+                    break;
+                }
+            }
+            c.drawPath(pa, g);
+        }
+        @Override
+        protected void drawableStateChanged() { super.drawableStateChanged(); invalidate(); }
+    }
+
+    String fmt(long ms) {
+        if (ms < 0) ms = 0;
+        long s = ms / 1000;
+        return String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60);
+    }
+
+    LinearLayout crearBarra() {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setPadding(dp(10), dp(6), dp(10), dp(6));
+        GradientDrawable f = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xEB2C3034, 0xF0101214});
+        f.setCornerRadius(dp(12));
+        f.setStroke(dp(1), 0xFF4A5056);
+        b.setBackground(f);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
+        bp.setMargins(dp(6), dp(6), dp(6), 0);
+        b.setLayoutParams(bp);
+
+        LinearLayout t = new LinearLayout(this);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        tAct = new TextView(this); tAct.setTextColor(VERDE); tAct.setTextSize(13); tAct.setText("0:00:00");
+        tTot = new TextView(this); tTot.setTextColor(VERDE); tTot.setTextSize(13); tTot.setText("0:00:00");
+        barraTiempo = new SeekBar(this);
+        barraTiempo.setMax(1000);
+        if (Build.VERSION.SDK_INT >= 21) {
+            barraTiempo.setProgressTintList(android.content.res.ColorStateList.valueOf(VERDE_F));
+            barraTiempo.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFC9CED3));
+        }
+        barraTiempo.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (user && ctl != null && ctl.getDuration() > 0) tAct.setText(fmt(ctl.getDuration() * v / 1000));
+            }
+            public void onStartTrackingTouch(SeekBar s) { arrastrando = true; }
+            public void onStopTrackingTouch(SeekBar s) {
+                arrastrando = false;
+                if (ctl != null && ctl.getDuration() > 0) ctl.seekTo(ctl.getDuration() * s.getProgress() / 1000);
+            }
+        });
+        t.addView(tAct);
+        t.addView(barraTiempo, new LinearLayout.LayoutParams(0, -2, 1));
+        t.addView(tTot);
+        b.addView(t);
+
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER);
+        int n = dp(44), g = dp(56);
+        r.addView(new Boton("stop", false, v -> { if (ctl != null) { ctl.stop(); ctl.clearMediaItems(); modoRadio = false; enlaceActual = null; refrescarEstado(); } }), cuad(n));
+        r.addView(new Boton("prev", false, v -> { if (ctl != null) ctl.seekToPrevious(); }), cuad(n));
+        r.addView(new Boton("rew", false, v -> { if (ctl != null) ctl.seekTo(Math.max(0, ctl.getCurrentPosition() - 10000)); }), cuad(n));
+        bPlay = new Boton("play", true, v -> playPausa());
+        r.addView(bPlay, cuad(g));
+        r.addView(new Boton("fwd", false, v -> { if (ctl != null) ctl.seekTo(ctl.getCurrentPosition() + 10000); }), cuad(n));
+        r.addView(new Boton("next", false, v -> { if (ctl != null) ctl.seekToNext(); }), cuad(n));
+        r.addView(new Boton("full", false, v -> ponerPantallaCompleta(true)), cuad(n));
+        b.addView(r);
+
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout pills = new LinearLayout(this);
+        pills.setGravity(Gravity.CENTER);
+        pills.addView(pill("Audio ▾", v -> pistas(C.TRACK_TYPE_AUDIO, "Pista de audio")));
+        pills.addView(pill("Subtítulos ▾", v -> pistas(C.TRACK_TYPE_TEXT, "Subtítulos")));
+        pills.addView(pill("Velocidad ▾", v -> velocidad()));
+        bRepetir = pill("Repetir: no", v -> repetir());
+        pills.addView(bRepetir);
+        bDescargar = pill("⬇ Descargar", v -> abrirDescargador(enlaceActual));
+        pills.addView(bDescargar);
+        for (int i = 0; i < pills.getChildCount(); i++) {
+            LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(-2, -2);
+            q.setMargins(dp(3), dp(2), dp(3), dp(2));
+            pills.getChildAt(i).setLayoutParams(q);
+        }
+        hs.addView(pills);
+        b.addView(hs, new LinearLayout.LayoutParams(-1, -2));
+        return b;
+    }
+
+    LinearLayout.LayoutParams cuad(int s) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(s, s);
+        p.setMargins(dp(3), dp(2), dp(3), dp(2));
+        return p;
+    }
+
+    void pintarTiempo() {
+        if (ctl == null) return;
+        long d = ctl.getDuration(), pos = ctl.getCurrentPosition();
+        boolean vivo = modoRadio || ctl.isCurrentMediaItemLive() || d == C.TIME_UNSET;
+        if (!arrastrando) {
+            tAct.setText(fmt(pos));
+            tTot.setText(vivo && ctl.getMediaItemCount() > 0 ? "DIRECTO" : fmt(d == C.TIME_UNSET ? 0 : d));
+            barraTiempo.setProgress(vivo ? (ctl.getMediaItemCount() > 0 ? 1000 : 0) : (d > 0 ? (int) (pos * 1000 / d) : 0));
+        }
+    }
+
+    void playPausa() {
+        if (ctl == null) return;
+        if (ctl.getMediaItemCount() == 0) { mostrar(0); abrirArchivos(); return; }
+        if (ctl.isPlaying()) ctl.pause(); else { if (ctl.getPlaybackState() == Player.STATE_IDLE) ctl.prepare(); ctl.play(); }
+    }
+
+    void pistas(int tipo, String titulo) {
+        if (ctl == null || ctl.getMediaItemCount() == 0) { toast("Reproduce algo primero"); return; }
+        try {
+            new TrackSelectionDialogBuilder(this, titulo, ctl, tipo)
+                    .setTheme(android.R.style.Theme_Material_Dialog_Alert)
+                    .setShowDisableOption(tipo == C.TRACK_TYPE_TEXT)
+                    .build().show();
+        } catch (Exception e) { toast("Este archivo no tiene pistas para elegir"); }
+    }
+
+    void velocidad() {
+        if (ctl == null) return;
+        final float[] v = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
+        String[] n = {"0,5x", "0,75x", "1x (normal)", "1,25x", "1,5x", "2x"};
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Velocidad")
+                .setItems(n, (d, i) -> ctl.setPlaybackSpeed(v[i])).show();
+    }
+
+    void repetir() {
+        if (ctl == null) return;
+        int m = ctl.getRepeatMode();
+        int sig = m == Player.REPEAT_MODE_OFF ? Player.REPEAT_MODE_ONE : m == Player.REPEAT_MODE_ONE ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF;
+        ctl.setRepeatMode(sig);
+        bRepetir.setText(sig == Player.REPEAT_MODE_OFF ? "Repetir: no" : sig == Player.REPEAT_MODE_ONE ? "Repetir: una" : "Repetir: todas");
+    }
+
+    LinearLayout crearBienvenida() {
+        LinearLayout w = new LinearLayout(this);
+        w.setOrientation(LinearLayout.VERTICAL);
+        w.setGravity(Gravity.CENTER);
+        w.setBackground(rayado());
+        w.setClickable(true);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo_grande);
+        w.addView(logo, new LinearLayout.LayoutParams(dp(84), dp(84)));
+        TextView t = new TextView(this);
+        t.setText("Vídeo · Música · Radio · Streaming");
+        t.setTextColor(VERDE);
+        t.setTextSize(15);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, dp(8), 0, dp(8));
+        w.addView(t);
+        LinearLayout f = new LinearLayout(this);
+        f.setGravity(Gravity.CENTER);
+        f.addView(pill("Abrir archivos", v -> { mostrar(0); abrirArchivos(); }));
+        f.addView(pill("📻 Radio", v -> mostrar(1)));
+        f.addView(pill("▶ Enlace", v -> pedirEnlace()));
+        for (int i = 0; i < f.getChildCount(); i++) {
+            LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(-2, -2);
+            q.setMargins(dp(4), 0, dp(4), 0);
+            f.getChildAt(i).setLayoutParams(q);
+        }
+        w.addView(f);
+        return w;
+    }
+
+    // ---------------------------------------------------------------- enlaces: reproducir y descargar
+    static String extraerEnlace(String t) {
+        if (t == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("https?://\\S+").matcher(t);
+        return m.find() ? m.group() : null;
+    }
+
+    String portapapeles() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence c = cm.getPrimaryClip().getItemAt(0).getText();
+                return extraerEnlace(c == null ? null : c.toString());
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    EditText campoEnlace(String inicial) {
+        EditText e = new EditText(this);
+        e.setHint("https://… (YouTube, Vimeo, Twitch…)");
+        e.setSingleLine(true);
+        e.setTextColor(0xFF0F2B0C);
+        e.setHintTextColor(0xFF6D757C);
+        GradientDrawable f = new GradientDrawable();
+        f.setColor(0xFFE9ECEF);
+        f.setCornerRadius(dp(8));
+        e.setBackground(f);
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        if (inicial != null) e.setText(inicial);
+        return e;
+    }
+
+    void pedirEnlace() {
+        EditText e = campoEnlace(portapapeles());
+        LinearLayout c = new LinearLayout(this);
+        c.setPadding(dp(18), dp(8), dp(18), 0);
+        c.addView(e, new LinearLayout.LayoutParams(-1, -2));
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Reproducir enlace")
+                .setView(c)
+                .setPositiveButton("Reproducir", (d, w) -> reproducirEnlace(e.getText().toString().trim()))
+                .setNegativeButton("Cancelar", null).show();
+    }
+
+    void reproducirEnlace(String url) {
+        if (url == null || !url.startsWith("http") || ctl == null) { toast("Escribe un enlace que empiece por http"); return; }
+        estado.setText("Preparando el vídeo… (la primera vez tarda un poco)");
+        bajadas.execute(() -> {
+            String directo = null, tit = null;
+            try { directo = Descargador.direccion(this, url); tit = Descargador.titulo(this, url); }
+            catch (Throwable ignored) { }
+            String d = directo == null ? url : directo, t = tit == null ? url : tit;
+            ui.post(() -> {
+                modoRadio = false;
+                enlaceActual = url;
+                MediaItem it = new MediaItem.Builder().setUri(d)
+                        .setMediaMetadata(new MediaMetadata.Builder().setTitle(t).setArtist("Streaming").build()).build();
+                ctl.setMediaItem(it);
+                ctl.prepare();
+                ctl.play();
+                refrescarEstado();
+            });
+        });
+    }
+
+    boolean descargando = false;
+
+    void abrirDescargador(String inicial) {
+        if (inicial == null) inicial = portapapeles();
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(18), dp(8), dp(18), dp(4));
+        EditText e = campoEnlace(inicial);
+        c.addView(e, new LinearLayout.LayoutParams(-1, -2));
+        RadioGroup rg = new RadioGroup(this);
+        String[] f = {"Vídeo · mejor calidad (MKV)", "Vídeo · hasta 1080p (MP4)", "Vídeo · hasta 720p (MP4)",
+                "Solo audio · MP3", "Solo audio · calidad original"};
+        for (int i = 0; i < f.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setText(f[i]);
+            rb.setId(100 + i);
+            rb.setTextColor(TXT);
+            rg.addView(rb);
+        }
+        rg.check(100);
+        c.addView(rg);
+        CheckBox subs = new CheckBox(this);
+        subs.setText("Incluir subtítulos en español");
+        subs.setTextColor(TXT);
+        c.addView(subs);
+        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        if (Build.VERSION.SDK_INT >= 21) pb.setProgressTintList(android.content.res.ColorStateList.valueOf(VERDE_F));
+        c.addView(pb, new LinearLayout.LayoutParams(-1, -2));
+        TextView info = new TextView(this);
+        info.setTextColor(GRIS);
+        info.setText("Se guarda en Descargas › LOR76 Descargas");
+        c.addView(info);
+        AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("⬇ Descargador de vídeos")
+                .setView(c)
+                .setPositiveButton("Descargar", null)
+                .setNegativeButton("Cerrar", null)
+                .create();
+        dlg.setOnShowListener(x -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String url = e.getText().toString().trim();
+            if (!url.startsWith("http")) { info.setText("Pega un enlace que empiece por http"); return; }
+            if (descargando) { info.setText("Ya hay una descarga en marcha"); return; }
+            if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 8);
+                info.setText("Acepta el permiso de almacenamiento y vuelve a pulsar Descargar");
+                return;
+            }
+            int fmt = rg.getCheckedRadioButtonId() - 100;
+            descargando = true;
+            info.setText("Preparando el descargador… (la primera vez tarda un poco)");
+            pb.setProgress(0);
+            bajadas.execute(() -> {
+                try {
+                    List<String> hechos = Descargador.descargar(this, url, fmt, subs.isChecked(), (pct, linea) -> ui.post(() -> {
+                        pb.setProgress((int) Math.max(0, Math.min(100, pct)));
+                        info.setText(pct > 0 ? String.format(Locale.ROOT, "Descargando… %.0f %%", pct) : "Procesando…");
+                    }));
+                    ui.post(() -> {
+                        descargando = false;
+                        pb.setProgress(100);
+                        info.setText(hechos.isEmpty() ? "No se guardó ningún archivo" : "Guardado en Descargas › LOR76 Descargas:\n" + hechos.get(0));
+                        toast("Descarga terminada");
+                    });
+                } catch (Throwable err) {
+                    ui.post(() -> {
+                        descargando = false;
+                        info.setText("No se pudo descargar: " + (err.getMessage() == null ? "error" : err.getMessage()));
+                    });
+                }
+            });
+        }));
+        dlg.show();
+    }
+
     // ---------------------------------------------------------------- pantalla completa
     void ponerPantallaCompleta(boolean full) {
         pantallaCompleta = full;
@@ -849,6 +1256,9 @@ public class MainActivity extends Activity {
         pestanas.setVisibility(full ? View.GONE : View.VISIBLE);
         contenido.setVisibility(full ? View.GONE : View.VISIBLE);
         estado.setVisibility(full ? View.GONE : View.VISIBLE);
+        barra.setVisibility(full ? View.GONE : View.VISIBLE);
+        pv.setUseController(full);
+        if (full) pv.showController();
         LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) panelPlayer.getLayoutParams();
         p.height = full ? ViewGroup.LayoutParams.MATCH_PARENT : altoReproductor();
         p.weight = full ? 1 : 0;
@@ -886,6 +1296,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         red.shutdownNow();
+        ui.removeCallbacks(tic);
         super.onDestroy();
     }
 }
